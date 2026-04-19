@@ -8,6 +8,10 @@ echo ""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_DIR="${SCRIPT_DIR}/server"
 
+echo "检查并安装系统依赖..."
+sudo apt-get update
+sudo apt-get install -y python3 python3-pip python3-venv git sox libsox-dev build-essential
+
 cd "${SERVER_DIR}"
 
 if [ ! -d "venv" ]; then
@@ -17,6 +21,9 @@ fi
 
 echo "激活虚拟环境..."
 source venv/bin/activate
+
+echo "升级pip..."
+pip install --upgrade pip
 
 echo "安装依赖..."
 pip install -r requirements.txt
