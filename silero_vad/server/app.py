@@ -34,8 +34,6 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
-
 
 class Session:
     def __init__(self, session_id: str):
@@ -58,8 +56,10 @@ class SessionManager:
         logger.info(f"Loading WeNet model: {model_name} on {device}")
         try:
             import wenet
-            self.model = wenet.load_model(model_name)
-            self.model = self.model.to(device)
+            if device == "cuda":
+                self.model = wenet.load_model(model_name, gpu=0)
+            else:
+                self.model = wenet.load_model(model_name)
             logger.info("Model loaded successfully")
         except Exception as e:
             logger.error(f"Failed to load model: {e}")
@@ -221,8 +221,8 @@ async def process_audio_segment(session: Session, websocket: WebSocket):
         try:
             result = session_manager.model.transcribe(temp_path)
             
-            if result and result.text:
-                text = result.text.strip()
+            if result and 'text' in result:
+                text = result['text'].strip()
                 if text:
                     logger.info(f"Recognized: {text}")
                     
