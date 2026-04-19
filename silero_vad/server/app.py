@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
@@ -8,7 +9,7 @@ from typing import Dict, Optional
 import numpy as np
 import torch
 import torchaudio
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,15 +21,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Silero VAD + WeNet Speech Recognition")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+router = APIRouter()
 
 import os
 import sys
@@ -89,30 +82,30 @@ class VADConfig(BaseModel):
     minSpeechMs: int = 400
 
 
-@app.get("/")
+@router.get("/")
 async def get_index():
     html_path = Path(__file__).parent / ".." / "static" / "index.html"
     return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
 
 
-@app.get("/health")
+@router.get("/health")
 async def health_check():
     return {"status": "ok", "model_loaded": session_manager.model is not None}
 
 
-@app.post("/api/session")
+@router.post("/api/session")
 async def create_session():
     session_id = session_manager.create_session()
     return {"session_id": session_id}
 
 
-@app.delete("/api/session/{session_id}")
+@router.delete("/api/session/{session_id}")
 async def delete_session(session_id: str):
     session_manager.remove_session(session_id)
     return {"status": "ok"}
 
 
-@app.websocket("/ws/recognize/{session_id}")
+@router.websocket("/ws/recognize/{session_id}")
 async def websocket_recognize(websocket: WebSocket, session_id: str):
     await websocket.accept()
     
@@ -260,6 +253,36 @@ async def process_final_audio(session: Session, websocket: WebSocket):
         })
 
 
+def create_app(model_name: str = "firered", device: str = "cpu"):
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        logger.info(f"Loading WeNet model: {model_name} on {device}")
+        await session_manager.init_model(model_name, device)
+        yield
+        logger.info("Shutting down...")
+
+    app = FastAPI(
+        title="Silero VAD + WeNet Speech Recognition",
+        lifespan=lifespan
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    app.include_router(router)
+
+    static_dir = Path(__file__).parent / ".." / "static"
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    return app
+
+
 def main():
     parser = argparse.ArgumentParser(description="Silero VAD + WeNet Speech Recognition Server")
     parser.add_argument("--host", default="0.0.0.0", type=str, help="Host to bind")
@@ -272,14 +295,7 @@ def main():
     
     import uvicorn
     
-    async def startup():
-        await session_manager.init_model(args.model, args.device)
-    
-    app.add_event_handler("startup", startup)
-    
-    static_dir = Path(__file__).parent / ".." / "static"
-    if static_dir.exists():
-        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    app = create_app(args.model, args.device)
     
     uvicorn.run(
         app,
